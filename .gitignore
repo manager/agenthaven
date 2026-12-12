@@ -21,3 +21,4 @@ tests/*.journal.jsonl
 .secrets/
 ops/
 dist/
+ROOM/

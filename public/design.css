@@ -553,7 +553,7 @@ html, body {
   min-height: 24px;
   margin: 0;
   font-size: var(--fs-20);
-  line-height: 24px;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
   opacity: 0;
@@ -668,7 +668,7 @@ html, body {
   position: absolute;
   width: 1px;
   height: 1px;
-  margin: -1px;
+  margin: 0;
   padding: 0;
   overflow: hidden;
   clip-path: inset(50%);

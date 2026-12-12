@@ -154,7 +154,7 @@ html { scroll-behavior: smooth; }
   font-family: var(--mono);
   font-size: var(--fs-24);
   font-weight: var(--fw-regular);
-  line-height: 1.4;
+  line-height: 32px;
   color: var(--ink);
   text-shadow: 0 0 16px var(--hud-glow-soft);
 }
@@ -419,7 +419,7 @@ html { scroll-behavior: smooth; }
   font-size: var(--fs-16);
   font-weight: var(--fw-regular);
   line-height: 1.5;
-  letter-spacing: 2px;
+  letter-spacing: 0.12em;
   color: var(--accent);
 }
 
@@ -607,7 +607,7 @@ html { scroll-behavior: smooth; }
   display: inline-block;
   min-width: 96px;
   margin-right: var(--sp-2);
-  letter-spacing: 2px;
+  letter-spacing: 0.12em;
   color: var(--accent);
 }
 
