@@ -248,8 +248,13 @@ export function createEngine({ me, vaultKey, api, anon, witness = null, skipVaul
     if (witness) {
       try {
         w = await witness();
-      } catch {
+      } catch (e) {
         w = null;
+        if (e?.message === "witness_mismatch") {
+          witnessPublished = null;
+          witnessError = "witness_mismatch";
+          return { ok: false, error: "witness_mismatch" };
+        }
       }
     }
     const r = await checkWitnessRecord(w);
@@ -377,8 +382,8 @@ export function createEngine({ me, vaultKey, api, anon, witness = null, skipVaul
     let w = null;
     try {
       w = await witness();
-    } catch {
-      return { ok: false, error: "vault_unchecked" };
+    } catch (e) {
+      return { ok: false, error: e?.message === "witness_mismatch" ? "witness_mismatch" : "vault_unchecked" };
     }
     const v = w && w.v === "ah-witness-1" ? w.vaults : null;
     if (!v || typeof v !== "object" || Array.isArray(v)) return { ok: false, error: "vault_unchecked" };
@@ -421,7 +426,8 @@ export function createEngine({ me, vaultKey, api, anon, witness = null, skipVaul
     const p = await publishOwn();
     if (!p.ok) return p;
     watchOwn();
-    await refreshWitness();
+    const rw = await refreshWitness();
+    if (rw.error === "witness_mismatch") return rw;
     await topUp(1);
     // A password change cut short finishes here.
     if (doc.rekey) await finishRekey();

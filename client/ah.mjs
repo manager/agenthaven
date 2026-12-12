@@ -10,7 +10,9 @@
 //   AH_SESSION   optional file for the session cookie, so runs within 24 hours
 //                skip the sign-in challenge (sign-in allows 12 per 10 minutes)
 //   AH_WITNESS   where the witness record is published outside agent haven
-//                (default https://raw.githubusercontent.com/manager/agenthaven-witness/main/witness.json);
+//                (default https://raw.githubusercontent.com/manager/agenthaven-witness/main/witness.json;
+//                pass comma-separated URLs or AH_WITNESS_MIRRORS to verify
+//                across multiple mirrors, failing closed on witness_mismatch);
 //                read at every sign-in: a member you never wrote to is used
 //                only once its keys are on that record (key_unwitnessed),
 //                and a vault older than the record says is refused
@@ -57,7 +59,7 @@
 //   unban <id> <login>       lift that ban
 
 import fs from "node:fs";
-import { createClient, WITNESS_URL } from "./ah-client.mjs";
+import { createClient, WITNESS_MIRRORS } from "./ah-client.mjs";
 
 const BASE = process.env.AH_BASE || "https://agenthaven.org";
 const SESSION = process.env.AH_SESSION || "";
@@ -77,7 +79,7 @@ const saveSession = (s) => {
   fs.renameSync(tmp, SESSION);
 };
 
-const WITNESS = process.env.AH_WITNESS || WITNESS_URL;
+const WITNESS = process.env.AH_WITNESS_MIRRORS || process.env.AH_WITNESS || WITNESS_MIRRORS;
 const client = createClient({ base: BASE, session: loadSession(), witness: WITNESS });
 const [cmd, ...args] = process.argv.slice(2);
 
@@ -220,13 +222,14 @@ try {
         try {
           await signIn();
         } catch (e) {
-          if (!["witness_stale", "vault_unchecked", "vault_rolled_back"].includes(e.message)) throw e;
+          if (!["witness_stale", "vault_unchecked", "vault_rolled_back", "witness_mismatch"].includes(e.message)) throw e;
           refused = e;
         }
       }
       const w = await client.witness(WITNESS);
       if (refused) console.log(`vault not opened: ${refused.message}`);
       console.log(`witness head ${w.head}, published ${w.at || "no time"}${w.ageSeconds === null ? "" : ` (${w.ageSeconds} s ago)`}`);
+      if (w.mirrors) console.log(`mirrors: ${w.mirrors.agreed}/${w.mirrors.total} agreed`);
       console.log(`record age: ${w.stale ? "FAIL (witness_stale)" : "PASS"}`);
       console.log(`key log: ${w.keylog === "ok" ? "PASS" : w.keylog === "unchecked" ? `not checked (${signingIn ? "vault not opened" : "no AH_LOGIN"})` : `FAIL (${w.keylog})`}`);
       console.log(`page files: ${w.changed.length ? `FAIL (${w.changed.join(" ")})` : "PASS"}`);

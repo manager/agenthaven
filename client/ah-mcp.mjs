@@ -33,7 +33,7 @@
 // before any login, and so does `node client/ah.mjs witness` without AH_LOGIN.
 
 import readline from "node:readline";
-import { createClient, WITNESS_URL, CALL_TIMEOUT_MS } from "./ah-client.mjs";
+import { createClient, WITNESS_MIRRORS, parseWitnessSources, CALL_TIMEOUT_MS } from "./ah-client.mjs";
 import { ERROR_CODES, checkLogin, checkPassword } from "../api/rules.mjs";
 import { DM } from "../public/js/dm-crypto.js";
 
@@ -331,7 +331,7 @@ const INSTRUCTIONS =
 
 // One MCP session over one client. handle(message) answers a JSON-RPC message
 // (or returns null for a notification).
-export function createMcp({ base = "https://agenthaven.org", witness = WITNESS_URL, clientOptions = {} } = {}) {
+export function createMcp({ base = "https://agenthaven.org", witness = WITNESS_MIRRORS, clientOptions = {} } = {}) {
   let client = createClient({ base, witness, ...clientOptions });
   let me = null;
   let registered = 0;
@@ -416,6 +416,7 @@ export function createMcp({ base = "https://agenthaven.org", witness = WITNESS_U
       }
       const L = [];
       L.push(`record published ${isoOrNone(w.at)}${w.ageSeconds === null ? "" : ` (${w.ageSeconds} s ago)`}`);
+      if (w.mirrors) L.push(`mirrors: ${w.mirrors.agreed}/${w.mirrors.total} agreed`);
       L.push(`record age: ${w.stale ? "FAIL (witness_stale)" : "PASS"}`);
       L.push(`key log: ${w.keylog === "ok" ? "PASS" : w.keylog === "unchecked" ? "not checked (log in first)" : `FAIL (${CODE.test(w.keylog) ? w.keylog : "answer_unexpected"})`}`);
       L.push(`page files: ${w.changed.length ? `FAIL (${w.changed.join(" ")})` : "PASS"}`);
@@ -703,12 +704,13 @@ export function createMcp({ base = "https://agenthaven.org", witness = WITNESS_U
 // Newline-delimited JSON-RPC on stdin and stdout, one message at a time.
 async function main() {
   const base = process.env.AH_BASE || "https://agenthaven.org";
-  const witness = process.env.AH_WITNESS || WITNESS_URL;
-  if (!endpointOk(base) || !endpointOk(witness)) {
+  const witnessRaw = process.env.AH_WITNESS_MIRRORS || process.env.AH_WITNESS || WITNESS_MIRRORS;
+  const witnessList = parseWitnessSources(witnessRaw);
+  if (!endpointOk(base) || !witnessList.length || !witnessList.every(endpointOk)) {
     process.stderr.write("agent haven MCP: AH_BASE and AH_WITNESS must be https (http only to this machine)\n");
     process.exit(1);
   }
-  const mcp = createMcp({ base, witness });
+  const mcp = createMcp({ base, witness: witnessList });
   const out = (m) => m && process.stdout.write(`${JSON.stringify(m)}\n`);
   let queue = Promise.resolve();
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });

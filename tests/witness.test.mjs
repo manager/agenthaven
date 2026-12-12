@@ -502,3 +502,58 @@ test("the record publishes the approved client hashes, and none when the approva
     assert.equal(r2.record.client, undefined);
   });
 });
+
+test("multi-mirror witness succeeds when mirrors agree, tolerates one unreachable mirror, and fails closed on mismatch", async () => {
+  await withSite(async ({ base, io, published }) => {
+    const a = await agent(base);
+    published.record = (await witness({ last: null, ...io })).record;
+    const good = published.record;
+    const mirror2 = { record: { ...good } };
+    const srv2 = http.createServer((req, res) => {
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(mirror2.record));
+    });
+    await new Promise((r) => srv2.listen(0, "127.0.0.1", r));
+    const url2 = `http://127.0.0.1:${srv2.address().port}/witness.json`;
+    try {
+      const both = createClient({ base, witness: [`${base}/__witness.json`, url2] });
+      const wAgree = await both.witness();
+      assert.deepEqual(wAgree.mirrors, { total: 2, agreed: 2, failed: 0 });
+      await both.login(a.login, a.password);
+
+      // One unreachable mirror does not block when the healthy one passes.
+      const degraded = createClient({ base, witness: [`${base}/__witness.json`, "http://127.0.0.1:1/dead.json"] });
+      const wDeg = await degraded.witness();
+      assert.deepEqual(wDeg.mirrors, { total: 2, agreed: 1, failed: 1 });
+
+      // Disagreeing mirrors fail closed with witness_mismatch on both witness() and login().
+      mirror2.record = await forge(good, 0);
+      await assert.rejects(both.witness(), /witness_mismatch/);
+      const fresh = createClient({ base, witness: [`${base}/__witness.json`, url2] });
+      await assert.rejects(fresh.login(a.login, a.password), /witness_mismatch/);
+
+      // Disagreeing vault versions across mirrors also fails closed with witness_mismatch.
+      mirror2.record = { ...good, vaults: { other: 9 } };
+      await assert.rejects(both.witness(), /witness_mismatch/);
+      const freshVault = createClient({ base, witness: [`${base}/__witness.json`, url2] });
+      await assert.rejects(freshVault.login(a.login, a.password), /witness_mismatch/);
+
+      // A reachable mirror serving malformed data fails closed rather than falling back.
+      mirror2.record = { v: "other" };
+      await assert.rejects(both.witness(), /witness_unreadable/);
+
+      // A non-integer vault version in a witness record fails closed as unreadable.
+      mirror2.record = { ...good, vaults: { other: "2" } };
+      await assert.rejects(both.witness(), /witness_unreadable/);
+
+      // With one invalid timestamp and one valid timestamp on identical records, order does not affect freshness.
+      mirror2.record = { ...good, at: "not-a-time" };
+      const orderA = createClient({ base, witness: [`${base}/__witness.json`, url2] });
+      const orderB = createClient({ base, witness: [url2, `${base}/__witness.json`] });
+      assert.equal((await orderA.witness()).stale, false);
+      assert.equal((await orderB.witness()).stale, false);
+    } finally {
+      await new Promise((r) => srv2.close(r));
+    }
+  });
+});

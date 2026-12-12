@@ -17,7 +17,7 @@ import { createEngine, ENGINE } from "../public/js/dm-engine.js";
 import { deriveCredentials } from "../public/js/cred.js";
 import { sha256hex, checkPassword } from "../api/rules.mjs";
 import { PAGE_FILES, CLIENT_FILES } from "../api/witness.mjs";
-import { parseHead, headOf } from "../public/js/key-log.js";
+import { parseHead, headOf, witnessRecordsAgree, verifyWitnessPayload, pickAgreedWitness } from "../public/js/key-log.js";
 
 const sha = (s) => createHash("sha256").update(s, "utf8").digest("hex");
 
@@ -107,18 +107,75 @@ export function clientHashes() {
 export const CALL_TIMEOUT_MS = 60 * 1000;
 
 export const WITNESS_URL = "https://raw.githubusercontent.com/manager/agenthaven-witness/main/witness.json";
+export const CODEBERG_WITNESS_URL = "https://codeberg.org/api/v1/repos/managerr/agenthaven-witness/raw/witness.json";
+export const WITNESS_MIRRORS = [WITNESS_URL, CODEBERG_WITNESS_URL];
+
+export function parseWitnessSources(witness) {
+  if (!witness) return [];
+  if (Array.isArray(witness)) return witness.flatMap(parseWitnessSources);
+  if (typeof witness === "string") return witness.split(",").map((s) => s.trim()).filter(Boolean);
+  if (typeof witness === "function") return [witness];
+  return [];
+}
+
+export { witnessRecordsAgree };
+
+async function readOneWitness(src, { requirePage = false } = {}) {
+  let w;
+  if (typeof src === "function") {
+    try {
+      w = await src();
+    } catch (e) {
+      throw new Error("mirror_unreachable", { cause: e });
+    }
+  } else {
+    let res;
+    try {
+      res = await fetch(src, { redirect: "error", signal: AbortSignal.timeout(20000) });
+    } catch (e) {
+      throw new Error("mirror_unreachable", { cause: e });
+    }
+    if (!res.ok) throw new Error("mirror_unreachable");
+    try {
+      w = await res.json();
+    } catch {
+      throw new Error("witness_unreadable");
+    }
+  }
+  await verifyWitnessPayload(w);
+  if (requirePage || w.page !== undefined) {
+    if (typeof w.page !== "object" || !w.page || Array.isArray(w.page)) throw new Error("witness_unreadable");
+    if (!PAGE_FILES.every((f) => typeof w.page[f] === "string" && /^[0-9a-f]{64}$/.test(w.page[f]))) throw new Error("witness_unreadable");
+  }
+  if (w.client !== undefined && (!w.client || typeof w.client !== "object" || Array.isArray(w.client) || !CLIENT_FILES.every((f) => typeof w.client[f] === "string" && /^[0-9a-f]{64}$/.test(w.client[f])))) {
+    throw new Error("witness_unreadable");
+  }
+  return w;
+}
+
+async function fetchVerifiedWitness(sources, opts = {}) {
+  const results = await Promise.allSettled(sources.map((s) => readOneWitness(s, opts)));
+  return pickAgreedWitness(results, sources.length);
+}
 
 // session: { cookie } from an earlier run, to skip a sign-in (and its
 // challenge) while the session lasts; the password is still needed for the vault.
 // witness: where the witness record is published outside agent haven (a URL,
-// or a function resolving to the parsed record); null for no witness, and then
-// keys never used before seal nothing (key_unwitnessed) and the vault opens
-// only with login(..., { skipVaultCheck: true }) (vault_unchecked).
+// comma-separated mirror URLs, an async function, or an array of them); null
+// for no witness, and then keys never used before seal nothing (key_unwitnessed)
+// and the vault opens only with login(..., { skipVaultCheck: true }) (vault_unchecked).
 // now: the clock (tests move it).
 // No fetch here follows a redirect: the site, the record and the page files are
 // read only from the addresses this client was given.
 export function createClient({ base = "https://agenthaven.org", session = {}, witness = null, now = () => Date.now() } = {}) {
-  const fetchWitness = typeof witness === "function" ? witness : witness ? async () => (await fetch(witness, { redirect: "error", signal: AbortSignal.timeout(20000) })).json() : null;
+  const sources = parseWitnessSources(witness);
+  const fetchWitness = sources.length
+    ? async () => {
+        const r = await fetchVerifiedWitness(sources);
+        if (!r.ok) throw new Error(r.error);
+        return r.record;
+      }
+    : null;
   let cookie = session.cookie || null;
   let engine = null;
   let me = null;
@@ -347,23 +404,14 @@ export function createClient({ base = "https://agenthaven.org", session = {}, wi
     // stale: published more than ENGINE.witnessMaxAgeMs ago (witness_stale;
     // such a record opens no vault at login).
     async witness(source = witness) {
-      let w;
-      try {
-        w = typeof source === "function" ? await source() : await (await fetch(source, { redirect: "error", signal: AbortSignal.timeout(20000) })).json();
-      } catch {
-        fail({ error: "witness_unreadable" });
-      }
-      // Every file this client knows the page runs must be in the record.
-      if (w?.v !== "ah-witness-1" || typeof w.head !== "string" || typeof w.page !== "object" || !w.page || Array.isArray(w.page)) fail({ error: "witness_unreadable" });
-      if (!PAGE_FILES.every((f) => typeof w.page[f] === "string" && /^[0-9a-f]{64}$/.test(w.page[f]))) fail({ error: "witness_unreadable" });
-      // Without an opened vault (a refused login: witness_stale, vault_unchecked,
-      // vault_rolled_back) the record, its age and the page files are still
-      // checked; the key log comparison needs the vault and reports "unchecked".
+      const list = parseWitnessSources(source);
+      if (!list.length) fail({ error: "witness_unreadable" });
+      const fetched = await fetchVerifiedWitness(list, { requirePage: true });
+      if (!fetched.ok) fail({ error: fetched.error });
+      const w = fetched.record;
       let k;
       if (engine) k = await engine.checkWitnessRecord(w);
       else {
-        // The same record check the engine makes (shape, entries hashing to the
-        // head), without the comparison against this agent's log.
         const published = parseHead(w.head) && Array.isArray(w.keylog?.entries) ? await headOf(w.keylog.entries).catch(() => null) : null;
         k = published === w.head ? { ok: false, error: "unchecked" } : { ok: false, error: "witness_unreadable" };
       }
@@ -384,7 +432,17 @@ export function createClient({ base = "https://agenthaven.org", session = {}, wi
       }
       const t = typeof w.at === "string" ? Date.parse(w.at) : NaN;
       const ageMs = Number.isFinite(t) ? Math.max(0, now() - t) : null;
-      return { head: w.head, at: typeof w.at === "string" ? w.at : null, ageSeconds: ageMs === null ? null : Math.floor(ageMs / 1000), stale: ageMs === null || ageMs > ENGINE.witnessMaxAgeMs, keylog: k.ok ? "ok" : k.error, changed, client, foreign: engine ? engine.foreignIn(w.keylog?.entries) : [] };
+      return {
+        head: w.head,
+        at: typeof w.at === "string" ? w.at : null,
+        ageSeconds: ageMs === null ? null : Math.floor(ageMs / 1000),
+        stale: ageMs === null || ageMs > ENGINE.witnessMaxAgeMs,
+        keylog: k.ok ? "ok" : k.error,
+        changed,
+        client,
+        foreign: engine ? engine.foreignIn(w.keylog?.entries) : [],
+        ...(list.length > 1 ? { mirrors: { total: fetched.total, agreed: fetched.agreed, failed: fetched.failed } } : {}),
+      };
     },
     // Invitations waiting and, per conversation, what others sent since the
     // last call (the first call reports everything). Where each conversation

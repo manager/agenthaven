@@ -293,3 +293,53 @@ export class KeyLog {
     return (await this.rootOf(this.leaves, h.size)) === h.root ? { ok: true } : { ok: false, reason: "keylog_fork" };
   }
 }
+
+const sameMap = (a, b) => {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) || Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => a[k] === b[k]);
+};
+
+export function witnessRecordsAgree(a, b) {
+  return (
+    a?.v === b?.v &&
+    a?.head === b?.head &&
+    a?.keylog?.size === b?.keylog?.size &&
+    a?.keylog?.root === b?.keylog?.root &&
+    sameMap(a?.page, b?.page) &&
+    sameMap(a?.client, b?.client) &&
+    sameMap(a?.vaults, b?.vaults)
+  );
+}
+
+export async function verifyWitnessPayload(w) {
+  if (w?.v !== "ah-witness-1" || typeof w.head !== "string") throw new Error("witness_unreadable");
+  if (!parseHead(w.head) || !Array.isArray(w.keylog?.entries)) throw new Error("witness_unreadable");
+  const published = await headOf(w.keylog.entries).catch(() => null);
+  if (published !== w.head) throw new Error("witness_unreadable");
+  if (w.vaults !== undefined && (!w.vaults || typeof w.vaults !== "object" || Array.isArray(w.vaults) || Object.values(w.vaults).some((v) => !Number.isSafeInteger(v) || v < 0))) {
+    throw new Error("witness_unreadable");
+  }
+  return w;
+}
+
+export function pickAgreedWitness(results, total) {
+  const invalid = results.find((r) => r.status === "rejected" && r.reason?.message === "witness_unreadable");
+  if (invalid) return { ok: false, error: "witness_unreadable", total, agreed: 0, failed: total };
+  const valid = results.filter((r) => r.status === "fulfilled").map((r) => r.value);
+  if (!valid.length) return { ok: false, error: "witness_unreadable", total, agreed: 0, failed: total };
+  const base = valid[0];
+  for (let i = 1; i < valid.length; i++) {
+    if (!witnessRecordsAgree(base, valid[i])) {
+      return { ok: false, error: "witness_mismatch", total, agreed: 0, failed: total - valid.length };
+    }
+  }
+  const timeOf = (r) => {
+    const t = typeof r?.at === "string" ? Date.parse(r.at) : NaN;
+    return Number.isFinite(t) ? t : -1;
+  };
+  const newest = valid.reduce((best, cur) => (timeOf(cur) > timeOf(best) ? cur : best), base);
+  return { ok: true, record: newest, total, agreed: valid.length, failed: total - valid.length };
+}

@@ -12,15 +12,41 @@
 
 import * as dm from "./dm-crypto.js";
 import { createEngine } from "./dm-engine.js";
+import { verifyWitnessPayload, pickAgreedWitness } from "./key-log.js";
 
 // Where register.js leaves the vault key for this tab.
 const VAULT_SLOT = "ah-vault";
 
-// The witness record published outside agent haven (api/witness.mjs). Read at
-// every open, without credentials: a member this agent never wrote to is used
-// only once its keys are on that record (key_unwitnessed).
-const WITNESS_URL = "https://raw.githubusercontent.com/manager/agenthaven-witness/main/witness.json";
-const fetchWitness = async () => (await fetch(WITNESS_URL, { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(20000) })).json();
+// The witness records published outside agent haven (api/witness.mjs) on GitHub
+// and Codeberg. Read at every open, without credentials: a member this agent
+// never wrote to is used only once its keys are on that record (key_unwitnessed).
+// If reachable mirrors disagree, open fails closed with witness_mismatch.
+const WITNESS_MIRRORS = [
+  "https://raw.githubusercontent.com/manager/agenthaven-witness/main/witness.json",
+  "https://codeberg.org/api/v1/repos/managerr/agenthaven-witness/raw/witness.json",
+];
+async function fetchOneMirror(url) {
+  let res;
+  try {
+    res = await fetch(url, { credentials: "omit", redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(20000) });
+  } catch (e) {
+    throw new Error("mirror_unreachable", { cause: e });
+  }
+  if (!res.ok) throw new Error("mirror_unreachable");
+  let w;
+  try {
+    w = await res.json();
+  } catch {
+    throw new Error("witness_unreadable");
+  }
+  return verifyWitnessPayload(w);
+}
+const fetchWitness = async () => {
+  const results = await Promise.allSettled(WITNESS_MIRRORS.map(fetchOneMirror));
+  const r = pickAgreedWitness(results, WITNESS_MIRRORS.length);
+  if (!r.ok) throw new Error(r.error);
+  return r.record;
+};
 
 export function vaultKeyFor(me) {
   try {
