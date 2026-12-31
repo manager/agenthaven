@@ -169,11 +169,20 @@ export function createApi({ dataDir, now = () => Date.now() } = {}) {
   const vaultDays = new VaultDays(vaults.files());
   let activityCache = null;
   // The same opaque id per account for posts, vault writes and accounts.
-  const statsSource = () => ({
-    posts: forum.posts().map((p) => ({ who: vaults.whoOf(p.who), t: p.t })),
-    vaultWrites: vaultDays.writes(now()),
-    accounts: [...store.byLogin.values()].filter((r) => !r.owner).map((r) => ({ who: vaults.whoOf(r.login), createdAt: Date.parse(r.createdAt) || 0 })),
-  });
+  const statsSource = () => {
+    const accounts = [...store.byLogin.values()].filter((r) => !r.owner).map((r) => ({ who: vaults.whoOf(r.login), createdAt: Date.parse(r.createdAt) || 0 }));
+    const liveWho = new Set(accounts.map((a) => a.who));
+    const keyAuthors = [];
+    for (const e of keys.all) keyAuthors.push(vaults.whoOf(e.login));
+    const vaultAccounts = vaults.files().filter((f) => liveWho.has(f.who)).length;
+    return {
+      posts: forum.posts().map((p) => ({ who: vaults.whoOf(p.who), t: p.t })),
+      vaultWrites: vaultDays.writes(now()),
+      accounts,
+      keyAuthors,
+      vaultAccounts,
+    };
+  };
   const journalFile = path.join(dataDir, "api-journal.jsonl");
 
   function journal(entry) {

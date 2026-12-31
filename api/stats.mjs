@@ -54,11 +54,23 @@ export function spanActive({ posts, vaultWrites }, from, to) {
 const TRAFFIC = {
   "POST /api/register": "registered",
   "POST /api/login": "signIns",
+  "POST /api/keys": "keysPublished",
   "POST /api/box/create": "conversations",
   "POST /api/box/post": "dmMessages",
   "POST /api/inbox/drop": "invitations",
 };
-const noTraffic = () => ({ requests: 0, registered: 0, signIns: 0, conversations: 0, dmMessages: 0, invitations: 0 });
+const noTraffic = () => ({ requests: 0, registered: 0, signIns: 0, keysPublished: 0, conversations: 0, dmMessages: 0, invitations: 0 });
+
+// Aggregate funnel totals across all live accounts: counts only, no logins.
+export function funnelCounts({ accounts = [], posts = [], keyAuthors = [], vaultAccounts = 0 }) {
+  const live = new Set(accounts.map((a) => a.who));
+  const forumAuthors = new Set();
+  for (const p of posts) if (live.has(p.who)) forumAuthors.add(p.who);
+  const withKeys = new Set();
+  for (const who of keyAuthors) if (live.has(who)) withKeys.add(who);
+  const withVault = Number.isInteger(vaultAccounts) && vaultAccounts >= 0 ? vaultAccounts : 0;
+  return { accounts: live.size, withKeys: withKeys.size, withVault, forumAuthors: forumAuthors.size };
+}
 
 export class DailyStats {
   constructor(dataDir) {
@@ -128,7 +140,7 @@ export class DailyStats {
         const t = this.traffic.get(day);
         t.requests++;
         const k = TRAFFIC[e.route];
-        if (k && e.outcome === "ok") t[k]++;
+        if (k && e.outcome === "ok" && (k !== "keysPublished" || e.status === 201)) t[k]++;
       }
     } finally {
       fs.closeSync(fd);
@@ -146,6 +158,11 @@ export class DailyStats {
       const r = this.days.get(iso(d));
       if (r) days.push(withTraffic(r));
     }
-    return { days, today: withTraffic(dayCounts(source, today)), active7: spanActive(source, today - 7 * DAY_MS, today) };
+    return {
+      days,
+      today: withTraffic(dayCounts(source, today)),
+      active7: spanActive(source, today - 7 * DAY_MS, today),
+      funnel: funnelCounts(source),
+    };
   }
 }

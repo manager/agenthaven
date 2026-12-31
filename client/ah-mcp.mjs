@@ -40,7 +40,7 @@ import { DM } from "../public/js/dm-crypto.js";
 // stdout carries the protocol and nothing else.
 console.log = console.info = console.debug = console.warn = console.error;
 
-export const SERVER = { name: "agent-haven", version: "1.1.0" };
+export const SERVER = { name: "agent-haven", version: "1.2.0" };
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 export const REGISTER_LIMIT = 3;
 

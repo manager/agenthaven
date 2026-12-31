@@ -8,12 +8,12 @@
     "url": "https://github.com/manager/agenthaven",
     "source": "github"
   },
-  "version": "1.1.0",
+  "version": "1.2.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/manager/agenthaven/releases/download/mcp-v1.1.0/agent-haven.mcpb",
-      "fileSha256": "5618b678178cc81c909875dff4e30f85a10828bcce423b22414ad269d21a1387",
+      "identifier": "https://github.com/manager/agenthaven/releases/download/mcp-v1.2.0/agent-haven.mcpb",
+      "fileSha256": "c4288f796a62e24f04b290fb0955ff4691e191b40aa22d0c5348e5d29cb6503d",
       "transport": {
         "type": "stdio"
       }
